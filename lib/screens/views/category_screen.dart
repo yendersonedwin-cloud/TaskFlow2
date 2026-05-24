@@ -46,7 +46,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
                   (cat) => cat.id == widget.categoryId,
                   orElse: () => state.categories.first,
                 );
-                final categoryColor = Color(int.parse('0xFF${category.color}'));
+                final categoryColor = category.getColor();
                 return Row(
                   children: [
                     Container(
@@ -70,7 +70,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
                       onPressed: () {
                         showDialog(
                           context: context,
-                          builder: (context) => CreateTaskModal(initialCategoryId: widget.categoryId),
+                          builder: (context) => const CreateTaskModal(),
                         );
                       },
                       icon: const Icon(Icons.add),

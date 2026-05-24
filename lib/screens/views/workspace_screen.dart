@@ -1,17 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:intl/intl.dart';
 
-import '../../bloc/task/task_cubit.dart';
-import '../../bloc/task/task_state.dart';
 import '../../bloc/auth/auth_cubit.dart';
 import '../../bloc/auth/auth_state.dart';
+import '../../bloc/task/task_cubit.dart';
+import '../../bloc/task/task_state.dart';
 import '../../bloc/workspace/workspace_cubit.dart';
 import '../../bloc/workspace/workspace_state.dart';
 import '../../models/task_model.dart';
 import '../create_task_modal.dart';
-import 'kanban_screen.dart';
-import 'metrics_screen.dart';
+
+const _kGreen = Color(0xFF10B981);
+const _kGreenDark = Color(0xFF059669);
+const _kGreenLight = Color(0xFFD1FAE5);
+const _kBg = Color(0xFFF0F4F8);
+const _kText = Color(0xFF111827);
+const _kSubtext = Color(0xFF6B7280);
 
 class WorkspaceScreen extends StatefulWidget {
   final int? workspaceId;
@@ -21,822 +26,778 @@ class WorkspaceScreen extends StatefulWidget {
   State<WorkspaceScreen> createState() => _WorkspaceScreenState();
 }
 
-class _WorkspaceScreenState extends State<WorkspaceScreen> {
-  bool _isSaving = false;
-  final TextEditingController _titleController = TextEditingController();
-  final TextEditingController _descController = TextEditingController();
-  String _selectedPriority = 'M';
-  DateTime? _selectedDate;
-  int? _selectedUserId;
-  bool _showCode = false;
-  List<Map<String, dynamic>> _workspaceMembers = [];
-  bool _isAdmin = false;
+class _WorkspaceScreenState extends State<WorkspaceScreen> with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  Map<String, dynamic>? _workspaceData;
 
   @override
   void initState() {
     super.initState();
-    _fetchInitialData();
-  }
-
-  @override
-  void didUpdateWidget(WorkspaceScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.workspaceId != widget.workspaceId) {
-      _fetchInitialData();
-    }
-  }
-
-  Future<void> _fetchInitialData() async {
-    final authState = context.read<AuthCubit>().state;
-    if (authState is! AuthSuccess || widget.workspaceId == null) return;
-
-    context.read<TaskCubit>().loadWorkspaceTasks(widget.workspaceId!, authState.token);
-
-    // Cargar miembros usando el endpoint (ahora existente)
-    List<Map<String, dynamic>> members = [];
-    try {
-      members = await context.read<WorkspaceCubit>().getWorkspaceMembers(widget.workspaceId!, authState.token);
-    } catch (e) {
-      print('Error obteniendo miembros: $e');
-    }
-
-    if (mounted) {
-      final wsState = context.read<WorkspaceCubit>().state;
-      int? adminId;
-      String? adminUsername;
-      if (wsState is WorkspaceLoaded) {
-        final currentWS = wsState.workspaces.firstWhere(
-          (w) => w['id'] == widget.workspaceId,
-          orElse: () => null,
-        );
-        if (currentWS != null) {
-          final adminRaw = currentWS['admin'];
-          if (adminRaw is int) {
-            adminId = adminRaw;
-            adminUsername = 'Administrador';
-          } else if (adminRaw is Map) {
-            adminId = adminRaw['id'];
-            adminUsername = adminRaw['username'] ?? 'Administrador';
-          }
-          _isAdmin = (adminId == authState.userId);
-        }
-      }
-
-      List<Map<String, dynamic>> finalMembers = List.from(members);
-      if (adminId != null && !finalMembers.any((m) => m['id'] == adminId)) {
-        finalMembers.add({'id': adminId, 'username': adminUsername ?? 'Administrador'});
-      }
-      finalMembers.sort((a, b) => (a['username'] ?? '').compareTo(b['username'] ?? ''));
-      setState(() {
-        _workspaceMembers = finalMembers;
-      });
-    }
+    _tabController = TabController(length: 3, vsync: this);
+    _loadData();
   }
 
   @override
   void dispose() {
-    _titleController.dispose();
-    _descController.dispose();
+    _tabController.dispose();
     super.dispose();
+  }
+
+  void _loadData() {
+    if (widget.workspaceId == null) return;
+    final authState = context.read<AuthCubit>().state;
+    if (authState is AuthSuccess) {
+      context.read<TaskCubit>().loadWorkspaceTasks(widget.workspaceId!, authState.token);
+      // Obtener datos del workspace desde el estado
+      final wsState = context.read<WorkspaceCubit>().state;
+      if (wsState is WorkspaceLoaded) {
+        for (final w in wsState.workspaces) {
+          if (w is Map && w['id'] == widget.workspaceId) {
+            setState(() => _workspaceData = Map<String, dynamic>.from(w));
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  String get _workspaceName => _workspaceData?['nombre']?.toString() ?? 'Equipo';
+  String get _workspaceEmoji => _workspaceData?['emoji']?.toString() ?? '🚀';
+  String? get _workspaceCode => _workspaceData?['codigo']?.toString();
+  List get _members {
+    final m = _workspaceData?['miembros'];
+    if (m is List) return m;
+    return [];
   }
 
   @override
   Widget build(BuildContext context) {
-    return MultiBlocListener(
-      listeners: [
-        BlocListener<TaskCubit, TaskState>(
-          listener: (context, state) {
-            final authState = context.read<AuthCubit>().state;
-            if (authState is! AuthSuccess) return;
-            if (state is TaskCreated || state is TaskUpdated || state is TaskDeleted) {
-              if (widget.workspaceId != null) {
-                context.read<TaskCubit>().loadWorkspaceTasks(widget.workspaceId!, authState.token);
-              }
-            }
+    if (widget.workspaceId == null) {
+      return const Center(child: Text('Selecciona un equipo', style: TextStyle(color: _kSubtext)));
+    }
+
+    return BlocListener<TaskCubit, TaskState>(
+      listener: (context, state) {
+        final authState = context.read<AuthCubit>().state;
+        if (authState is! AuthSuccess) return;
+        if (state is TaskCreated || state is TaskUpdated || state is TaskDeleted) {
+          context.read<TaskCubit>().loadWorkspaceTasks(widget.workspaceId!, authState.token);
+        }
+      },
+      child: Container(
+        color: _kBg,
+        child: BlocBuilder<TaskCubit, TaskState>(
+          builder: (context, taskState) {
+            final tasks = _getTasks(taskState);
+            return CustomScrollView(
+              slivers: [
+                _buildHeader(tasks),
+                _buildTabs(),
+                _buildTabContent(taskState, tasks),
+              ],
+            );
           },
         ),
-      ],
-      child: BlocBuilder<WorkspaceCubit, WorkspaceState>(
-        builder: (context, wsState) {
-          if (wsState is WorkspaceLoaded) {
-            final currentWS = wsState.workspaces.firstWhere(
-              (w) => w['id'] == widget.workspaceId,
-              orElse: () => null,
-            );
-            if (currentWS == null) return const Center(child: Text("Workspace no encontrado"));
-
-            return Scaffold(
-              backgroundColor: const Color(0xFFF8F9FA),
-              appBar: AppBar(
-                title: const Text('Workspace'),
-                backgroundColor: Colors.purple,
-                foregroundColor: Colors.white,
-                actions: [
-                  IconButton(
-                    icon: const Icon(Icons.bar_chart),
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => MetricsScreen(workspaceId: widget.workspaceId!),
-                        ),
-                      );
-                    },
-                    tooltip: 'Ver métricas',
-                  ),
-                ],
-              ),
-              floatingActionButton: FloatingActionButton.extended(
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => KanbanScreen(
-                        workspaceId: widget.workspaceId!,
-                        isAdmin: _isAdmin,
-                      ),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.view_kanban),
-                label: const Text("Ver Kanban"),
-                backgroundColor: Colors.purple,
-              ),
-              body: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildHeader(currentWS),
-                    const SizedBox(height: 24),
-                    _buildQuickForm(),
-                    const SizedBox(height: 24),
-                    _buildTaskList(),
-                  ],
-                ),
-              ),
-            );
-          }
-          return const Center(child: CircularProgressIndicator());
-        },
       ),
     );
   }
 
-  // ========== CABECERA (sin cambios) ==========
-  Widget _buildHeader(Map<String, dynamic> ws) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
+  List<Task> _getTasks(TaskState state) {
+    if (state is TaskLoadedWorkspace) {
+      return state.tasks.map((m) => Task.fromJson(m)).toList();
+    }
+    return [];
+  }
+
+  // ── HEADER ────────────────────────────────────────────
+  Widget _buildHeader(List<Task> tasks) {
+    final total = tasks.length;
+    final done = tasks.where((t) => t.status == 'DONE').length;
+    final pending = total - done;
+    final progress = total == 0 ? 0.0 : done / total;
+
+    return SliverToBoxAdapter(
+      child: Container(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10)],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(ws['nombre'] ?? 'Workspace',
-              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          Text(ws['descripcion'] ?? '',
-              style: TextStyle(color: Colors.grey.shade600)),
-          const Divider(height: 32),
-          Row(
-            children: [
-              const Icon(Icons.vpn_key_outlined, size: 18, color: Colors.purple),
-              const SizedBox(width: 8),
-              const Text("Código de equipo:",
-                  style: TextStyle(fontWeight: FontWeight.w500)),
-              const SizedBox(width: 12),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  children: [
-                    Text(
-                      _showCode ? (ws['codigo'] ?? '---') : "••••••••",
-                      style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(width: 10),
-                    InkWell(
-                      onTap: () => setState(() => _showCode = !_showCode),
-                      child: Icon(_showCode ? Icons.visibility_off : Icons.visibility,
-                          size: 18, color: Colors.purple),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ========== FORMULARIO RÁPIDO ==========
-  Widget _buildQuickForm() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.add_task, color: Colors.teal, size: 20),
-              SizedBox(width: 8),
-              Text('Nueva tarea rápida',
-                  style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF2D3142))),
-            ],
-          ),
-          const SizedBox(height: 16),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 200,
-                  child: TextField(
-                    controller: _titleController,
-                    decoration: InputDecoration(
-                      hintText: '¿Qué hay que hacer?',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _buildPriorityDropdown(),
-                const SizedBox(width: 8),
-                _buildDatePicker(),
-                const SizedBox(width: 8),
-                _buildUserDropdown(),
-                const SizedBox(width: 8),
-                ElevatedButton(
-                  onPressed: _submitTask,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF10B981),
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: const Text('+ Crear', style: TextStyle(color: Colors.white)),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _descController,
-            decoration: InputDecoration(
-              hintText: 'Descripción (opcional)',
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-            maxLines: 2,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPriorityDropdown() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        border: Border.all(color: Colors.grey.shade400),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: _selectedPriority,
-          items: const [
-            DropdownMenuItem(value: 'A', child: Text('🔴 Alta')),
-            DropdownMenuItem(value: 'M', child: Text('🟡 Media')),
-            DropdownMenuItem(value: 'B', child: Text('🟢 Baja')),
-          ],
-          onChanged: (val) => setState(() => _selectedPriority = val!),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDatePicker() {
-    return OutlinedButton.icon(
-      onPressed: () async {
-        final date = await showDatePicker(
-          context: context,
-          initialDate: DateTime.now(),
-          firstDate: DateTime.now(),
-          lastDate: DateTime(2100),
-        );
-        if (date != null) setState(() => _selectedDate = date);
-      },
-      icon: const Icon(Icons.calendar_today, size: 16),
-      label: Text(_selectedDate == null ? 'Fecha' : DateFormat('dd/MM').format(_selectedDate!)),
-      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12)),
-    );
-  }
-
-  Widget _buildUserDropdown() {
-    if (_workspaceMembers.isEmpty) {
-      return OutlinedButton.icon(
-        onPressed: () {},
-        icon: const Icon(Icons.person_outline, size: 16),
-        label: const Text('Sin miembros'),
-        style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12)),
-      );
-    }
-    final validSelected = _selectedUserId != null && _workspaceMembers.any((m) => m['id'] == _selectedUserId)
-        ? _selectedUserId
-        : null;
-    if (validSelected != _selectedUserId) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) setState(() => _selectedUserId = validSelected);
-      });
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        border: Border.all(color: Colors.grey.shade400),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<int>(
-          value: validSelected,
-          hint: const Text('Asignar a...'),
-          items: _workspaceMembers.map((member) {
-            return DropdownMenuItem<int>(
-              value: member['id'],
-              child: Text(member['username'] ?? 'Usuario'),
-            );
-          }).toList(),
-          onChanged: (val) => setState(() => _selectedUserId = val),
-        ),
-      ),
-    );
-  }
-
-  // ========== CREAR TAREA COMPLETO ==========
-  Future<void> _submitTask() async {
-    final title = _titleController.text.trim();
-    if (title.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('El título es obligatorio')),
-      );
-      return;
-    }
-
-    final authState = context.read<AuthCubit>().state;
-    if (authState is! AuthSuccess) return;
-
-    if (_selectedUserId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Debes asignar la tarea a un miembro del equipo')),
-      );
-      return;
-    }
-
-    if (_isSaving) return;
-    setState(() => _isSaving = true);
-
-    try {
-      final formattedDate = _selectedDate != null
-          ? DateFormat('yyyy-MM-dd').format(_selectedDate!)
-          : null;
-
-      final payload = <String, dynamic>{
-        'titulo': title,
-        'descripcion': _descController.text.trim(),
-        'prioridad': _selectedPriority,
-        'fecha_vencimiento': formattedDate,
-        'workspace': widget.workspaceId,
-        'asignado_a': _selectedUserId,
-      };
-
-      await context.read<TaskCubit>().createTask(payload, authState.token);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('✅ Tarea creada'), backgroundColor: Colors.green),
-      );
-
-      _titleController.clear();
-      _descController.clear();
-      setState(() {
-        _selectedDate = null;
-      });
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('❌ Error: $e'), backgroundColor: Colors.red),
-      );
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
-  }
-
-  // ========== LISTA DE TAREAS CON PESTAÑAS ==========
-  Widget _buildTaskList() {
-    return BlocBuilder<TaskCubit, TaskState>(
-      builder: (context, state) {
-        if (state is TaskLoading) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        if (state is TaskError) {
-          return Center(child: Text('Error al cargar tareas: ${state.message}'));
-        }
-        if (state is TaskLoadedWorkspace) {
-          final tasks = state.tasks.map((t) => Task.fromJson(t)).toList();
-          if (tasks.isEmpty) {
-            return Container(
-              padding: const EdgeInsets.all(32),
-              alignment: Alignment.center,
-              child: Column(
-                children: [
-                  Icon(Icons.inbox_outlined, size: 80, color: Colors.grey.shade300),
-                  const SizedBox(height: 16),
-                  Text('No hay tareas en este workspace',
-                      style: TextStyle(color: Colors.grey.shade600)),
-                  const SizedBox(height: 8),
-                  Text('Crea una tarea con el formulario de arriba',
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade500)),
-                ],
-              ),
-            );
-          }
-
-          // Construir mapa de nombres de miembros
-          final Map<int, String> membersMap = {};
-          for (var member in _workspaceMembers) {
-            final id = member['id'] as int;
-            final username = member['username'] as String? ?? 'Usuario';
-            membersMap[id] = username;
-          }
-
-          final authState = context.read<AuthCubit>().state;
-          final currentUserId = authState is AuthSuccess ? authState.userId : null;
-
-          return DefaultTabController(
-            length: 3,
-            child: Column(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Nombre y código
+            Row(
               children: [
                 Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.grey.shade200),
-                  ),
-                  child: TabBar(
-                    indicatorColor: Colors.purple,
-                    labelColor: Colors.purple,
-                    unselectedLabelColor: Colors.grey,
-                    tabs: const [
-                      Tab(text: 'To Do'),
-                      Tab(text: 'In Progress'),
-                      Tab(text: 'Done'),
+                  width: 48, height: 48,
+                  decoration: BoxDecoration(color: _kGreenLight, borderRadius: BorderRadius.circular(14)),
+                  child: Center(child: Text(_workspaceEmoji, style: const TextStyle(fontSize: 24))),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_workspaceName, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: _kText, letterSpacing: -0.3)),
+                      if (_workspaceCode != null)
+                        GestureDetector(
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(text: _workspaceCode!));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Código copiado'), backgroundColor: _kGreen, duration: Duration(seconds: 2)),
+                            );
+                          },
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                margin: const EdgeInsets.only(top: 4),
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(color: _kGreenLight, borderRadius: BorderRadius.circular(6)),
+                                child: Text(_workspaceCode!, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _kGreenDark, letterSpacing: 1.5)),
+                              ),
+                              const SizedBox(width: 4),
+                              const Icon(Icons.copy_rounded, size: 12, color: _kSubtext),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  height: MediaQuery.of(context).size.height * 0.6,
-                  child: TabBarView(
-                    children: [
-                      _buildTaskListByStatus(tasks, 'TODO', membersMap, currentUserId),
-                      _buildTaskListByStatus(tasks, 'PROG', membersMap, currentUserId),
-                      _buildTaskListByStatus(tasks, 'DONE', membersMap, currentUserId),
-                    ],
+                IconButton(
+                  onPressed: () => showDialog(context: context, builder: (_) => const CreateTaskModal()),
+                  icon: Container(
+                    width: 36, height: 36,
+                    decoration: BoxDecoration(color: _kGreen, borderRadius: BorderRadius.circular(10)),
+                    child: const Icon(Icons.add_rounded, color: Colors.white, size: 20),
+                  ),
+                  tooltip: 'Agregar tarea',
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+
+            // Métricas
+            Row(
+              children: [
+                _MetricCard(value: '$total', label: 'Tareas', icon: Icons.assignment_outlined, color: const Color(0xFF3B82F6)),
+                const SizedBox(width: 10),
+                _MetricCard(value: '$done', label: 'Completadas', icon: Icons.check_circle_outline_rounded, color: _kGreen),
+                const SizedBox(width: 10),
+                _MetricCard(value: '$pending', label: 'Pendientes', icon: Icons.access_time_rounded, color: const Color(0xFFF59E0B)),
+                const SizedBox(width: 10),
+                _MetricCard(value: '${(progress * 100).round()}%', label: 'Progreso', icon: Icons.trending_up_rounded, color: const Color(0xFF8B5CF6)),
+              ],
+            ),
+            const SizedBox(height: 16),
+
+            // Barra de progreso
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Progreso del equipo', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _kSubtext)),
+                    Text('${(progress * 100).round()}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _kGreen)),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    backgroundColor: _kBg,
+                    valueColor: const AlwaysStoppedAnimation<Color>(_kGreen),
+                    minHeight: 8,
                   ),
                 ),
               ],
             ),
-          );
-        }
-        return const SizedBox.shrink();
-      },
+            const SizedBox(height: 16),
+
+            // Miembros
+            if (_members.isNotEmpty) _buildMembersRow(),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _buildTaskListByStatus(List<Task> allTasks, String status, Map<int, String> membersMap, int? currentUserId) {
-    final filteredTasks = allTasks.where((t) => t.status == status).toList();
-    final order = {'A': 0, 'M': 1, 'B': 2};
-    filteredTasks.sort((a, b) => order[a.priority]!.compareTo(order[b.priority]!));
+  Widget _buildMembersRow() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Miembros del equipo', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _kSubtext)),
+            TextButton(
+              onPressed: () => _showMembersSheet(),
+              style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+              child: const Text('Ver todos', style: TextStyle(fontSize: 12, color: _kGreen, fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              ..._members.take(5).map((m) => _buildMemberAvatar(m)),
+              if (_members.length > 5)
+                Container(
+                  width: 36, height: 36,
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(color: _kGreenLight, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
+                  child: Center(child: Text('+${_members.length - 5}', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: _kGreenDark))),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+    );
+  }
 
-    if (filteredTasks.isEmpty) {
+  Widget _buildMemberAvatar(dynamic member) {
+    final m = member is Map ? member : {};
+    final username = m['username']?.toString() ?? m['user']?.toString() ?? '?';
+    final initial = username.isNotEmpty ? username[0].toUpperCase() : '?';
+    final imageUrl = m['imagen']?.toString();
+
+    return Container(
+      width: 36, height: 36,
+      margin: const EdgeInsets.only(right: 6),
+      decoration: BoxDecoration(
+        color: _kGreenLight,
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: 2),
+        image: (imageUrl != null && imageUrl.isNotEmpty)
+            ? DecorationImage(image: NetworkImage(imageUrl.startsWith('http') ? imageUrl : 'http://127.0.0.1:8000$imageUrl'), fit: BoxFit.cover)
+            : null,
+      ),
+      child: (imageUrl == null || imageUrl.isEmpty)
+          ? Center(child: Text(initial, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _kGreenDark)))
+          : null,
+    );
+  }
+
+  void _showMembersSheet() {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)))),
+            const SizedBox(height: 16),
+            Text('Miembros (${_members.length})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _kText)),
+            const SizedBox(height: 12),
+            ..._members.map((m) {
+              final member = m is Map ? m : {};
+              final username = member['username']?.toString() ?? member['user']?.toString() ?? 'Usuario';
+              final rol = member['rol']?.toString() ?? 'Miembro';
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  width: 38, height: 38,
+                  decoration: BoxDecoration(color: _kGreenLight, shape: BoxShape.circle),
+                  child: Center(child: Text(username.isNotEmpty ? username[0].toUpperCase() : '?', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _kGreenDark))),
+                ),
+                title: Text(username, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _kText)),
+                trailing: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: rol.toLowerCase() == 'admin' ? _kGreenLight : const Color(0xFFF3F4F6),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(rol, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: rol.toLowerCase() == 'admin' ? _kGreenDark : _kSubtext)),
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── TABS ──────────────────────────────────────────────
+  Widget _buildTabs() {
+    return SliverPersistentHeader(
+      pinned: true,
+      delegate: _SliverTabBarDelegate(
+        TabBar(
+          controller: _tabController,
+          labelColor: _kGreen,
+          unselectedLabelColor: _kSubtext,
+          indicatorColor: _kGreen,
+          indicatorWeight: 2,
+          labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          unselectedLabelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w400),
+          tabs: const [
+            Tab(text: 'Kanban'),
+            Tab(text: 'Métricas'),
+            Tab(text: 'Config'),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTabContent(TaskState taskState, List<Task> tasks) {
+    return SliverFillRemaining(
+      child: TabBarView(
+        controller: _tabController,
+        children: [
+          _buildKanban(taskState, tasks),
+          _buildMetricsTab(tasks),
+          _buildConfigTab(),
+        ],
+      ),
+    );
+  }
+
+  // ── KANBAN ────────────────────────────────────────────
+  Widget _buildKanban(TaskState state, List<Task> tasks) {
+    if (state is TaskLoading) {
+      return const Center(child: CircularProgressIndicator(color: _kGreen));
+    }
+    if (state is TaskError) {
+      return Center(child: Text(state.message, style: const TextStyle(color: _kSubtext)));
+    }
+
+    final todo = tasks.where((t) => t.status == 'TODO').toList();
+    final inProgress = tasks.where((t) => t.status == 'IN_PROGRESS').toList();
+    final done = tasks.where((t) => t.status == 'DONE').toList();
+
+    if (tasks.isEmpty) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.inbox_outlined, size: 64, color: Colors.grey.shade300),
-            const SizedBox(height: 8),
-            Text('No tasks', style: TextStyle(color: Colors.grey.shade500)),
+            Container(
+              width: 64, height: 64,
+              decoration: BoxDecoration(color: _kGreenLight, borderRadius: BorderRadius.circular(20)),
+              child: const Icon(Icons.task_outlined, size: 32, color: _kGreen),
+            ),
+            const SizedBox(height: 16),
+            const Text('Sin tareas aún', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: _kText)),
+            const SizedBox(height: 6),
+            const Text('Pulsa + para crear la primera tarea del equipo', style: TextStyle(fontSize: 13, color: _kSubtext)),
           ],
         ),
       );
     }
 
-    return ListView.builder(
-      itemCount: filteredTasks.length,
-      itemBuilder: (context, index) => _TaskCard(
-        task: filteredTasks[index],
-        isAdmin: _isAdmin,
-        currentUserId: currentUserId,
-        membersMap: membersMap,
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+      children: [
+        if (todo.isNotEmpty) ...[
+          _KanbanColumnHeader(title: 'Por hacer', count: todo.length, color: const Color(0xFF6B7280)),
+          ...todo.map((t) => _WorkspaceTaskCard(task: t)),
+          const SizedBox(height: 8),
+        ],
+        if (inProgress.isNotEmpty) ...[
+          _KanbanColumnHeader(title: 'En progreso', count: inProgress.length, color: const Color(0xFF3B82F6)),
+          ...inProgress.map((t) => _WorkspaceTaskCard(task: t)),
+          const SizedBox(height: 8),
+        ],
+        if (done.isNotEmpty) ...[
+          _KanbanColumnHeader(title: 'Completadas', count: done.length, color: _kGreen),
+          ...done.map((t) => _WorkspaceTaskCard(task: t)),
+        ],
+      ],
+    );
+  }
+
+  // ── METRICS ───────────────────────────────────────────
+  Widget _buildMetricsTab(List<Task> tasks) {
+    final total = tasks.length;
+    final done = tasks.where((t) => t.status == 'DONE').length;
+    final pending = tasks.where((t) => t.status == 'TODO').length;
+    final inProgress = tasks.where((t) => t.status == 'IN_PROGRESS').length;
+    final alta = tasks.where((t) => t.priority == 'A').length;
+    final media = tasks.where((t) => t.priority == 'M').length;
+    final baja = tasks.where((t) => t.priority == 'B').length;
+    final progress = total == 0 ? 0.0 : done / total;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+      children: [
+        _MetricSection(title: 'Resumen general', children: [
+          _MetricRow(label: 'Total de tareas', value: '$total', icon: Icons.assignment_outlined, color: const Color(0xFF3B82F6)),
+          _MetricRow(label: 'Completadas', value: '$done', icon: Icons.check_circle_outline_rounded, color: _kGreen),
+          _MetricRow(label: 'En progreso', value: '$inProgress', icon: Icons.pending_outlined, color: const Color(0xFF3B82F6)),
+          _MetricRow(label: 'Por hacer', value: '$pending', icon: Icons.radio_button_unchecked_rounded, color: _kSubtext),
+          _MetricRow(label: 'Tasa de completado', value: '${(progress * 100).round()}%', icon: Icons.trending_up_rounded, color: const Color(0xFF8B5CF6), isHighlight: true),
+        ]),
+        const SizedBox(height: 16),
+        _MetricSection(title: 'Por prioridad', children: [
+          _MetricRow(label: 'Prioridad Alta', value: '$alta', icon: Icons.flag_rounded, color: const Color(0xFFEF4444)),
+          _MetricRow(label: 'Prioridad Media', value: '$media', icon: Icons.flag_rounded, color: const Color(0xFFF59E0B)),
+          _MetricRow(label: 'Prioridad Baja', value: '$baja', icon: Icons.flag_rounded, color: _kGreen),
+        ]),
+        if (_members.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _MetricSection(title: 'Equipo', children: [
+            _MetricRow(label: 'Total de miembros', value: '${_members.length}', icon: Icons.people_outlined, color: const Color(0xFF8B5CF6)),
+          ]),
+        ],
+      ],
+    );
+  }
+
+  // ── CONFIG ────────────────────────────────────────────
+  Widget _buildConfigTab() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+      children: [
+        if (_workspaceCode != null)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Código de invitación', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _kText)),
+                const SizedBox(height: 4),
+                const Text('Comparte este código para que otros se unan al equipo.', style: TextStyle(fontSize: 12, color: _kSubtext)),
+                const SizedBox(height: 12),
+                GestureDetector(
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: _workspaceCode!));
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Código copiado'), backgroundColor: _kGreen));
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                    decoration: BoxDecoration(color: _kGreenLight, borderRadius: BorderRadius.circular(12)),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(_workspaceCode!, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: 6, color: _kGreenDark)),
+                        const SizedBox(width: 12),
+                        const Icon(Icons.copy_rounded, color: _kGreenDark, size: 18),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+          child: Column(
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Container(width: 36, height: 36, decoration: BoxDecoration(color: _kGreenLight, borderRadius: BorderRadius.circular(10)), child: const Icon(Icons.people_outlined, size: 18, color: _kGreen)),
+                title: const Text('Gestionar miembros', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: _kText)),
+                trailing: const Icon(Icons.chevron_right_rounded, color: Color(0xFFD1D5DB)),
+                onTap: _showMembersSheet,
+              ),
+              const Divider(height: 1, color: Color(0xFFF3F4F6)),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Container(width: 36, height: 36, decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(10)), child: const Icon(Icons.notifications_outlined, size: 18, color: Color(0xFFF59E0B))),
+                title: const Text('Notificaciones', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: _kText)),
+                trailing: const Icon(Icons.chevron_right_rounded, color: Color(0xFFD1D5DB)),
+                onTap: () {},
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ── WIDGETS ───────────────────────────────────────────
+
+class _MetricCard extends StatelessWidget {
+  final String value;
+  final String label;
+  final IconData icon;
+  final Color color;
+  const _MetricCard({required this.value, required this.label, required this.icon, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+        decoration: BoxDecoration(color: color.withOpacity(0.08), borderRadius: BorderRadius.circular(14)),
+        child: Column(
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(height: 5),
+            Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: color, height: 1)),
+            const SizedBox(height: 2),
+            Text(label, style: const TextStyle(fontSize: 9, color: _kSubtext), textAlign: TextAlign.center),
+          ],
+        ),
       ),
     );
   }
 }
 
-// ========== TARJETA DE TAREA ==========
-class _TaskCard extends StatelessWidget {
-  final Task task;
-  final bool isAdmin;
-  final int? currentUserId;
-  final Map<int, String> membersMap;
-
-  const _TaskCard({
-    required this.task,
-    required this.isAdmin,
-    required this.currentUserId,
-    required this.membersMap,
-  });
+class _KanbanColumnHeader extends StatelessWidget {
+  final String title;
+  final int count;
+  final Color color;
+  const _KanbanColumnHeader({required this.title, required this.count, required this.color});
 
   @override
   Widget build(BuildContext context) {
-    final canEdit = isAdmin || (currentUserId != null && task.assignedTo == currentUserId);
-    final assignedName = task.assignedTo != null
-        ? (membersMap[task.assignedTo] ?? 'User ${task.assignedTo}')
-        : null;
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey.shade200),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8, top: 4),
+      child: Row(
+        children: [
+          Container(width: 10, height: 10, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+          const SizedBox(width: 8),
+          Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color)),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(color: color.withOpacity(0.1), borderRadius: BorderRadius.circular(6)),
+            child: Text('$count', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
+          ),
+        ],
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    );
+  }
+}
+
+class _WorkspaceTaskCard extends StatelessWidget {
+  final Task task;
+  const _WorkspaceTaskCard({required this.task});
+
+  @override
+  Widget build(BuildContext context) {
+    final isCompleted = task.status == 'DONE';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: isCompleted ? _kGreenLight : const Color(0xFFF3F4F6), width: 1),
+      ),
+      child: Row(
+        children: [
+          InkWell(
+            onTap: () => _toggle(context),
+            child: Container(
+              width: 22, height: 22,
+              decoration: BoxDecoration(
+                color: isCompleted ? _kGreen : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: isCompleted ? _kGreen : const Color(0xFFD1D5DB), width: 1.5),
+              ),
+              child: isCompleted ? const Icon(Icons.check_rounded, size: 13, color: Colors.white) : null,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (canEdit)
-                  Checkbox(
-                    value: task.status == 'DONE',
-                    onChanged: (_) => _updateStatus(context, task.status == 'DONE' ? 'TODO' : 'DONE'),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                  )
-                else
-                  Container(
-                    width: 24,
-                    height: 24,
-                    margin: const EdgeInsets.only(right: 8),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.grey.shade400),
-                    ),
-                    child: task.status == 'DONE' ? const Icon(Icons.check, size: 16, color: Colors.green) : null,
-                  ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        task.title,
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          decoration: task.status == 'DONE' ? TextDecoration.lineThrough : null,
-                          color: task.status == 'DONE' ? Colors.grey.shade500 : Colors.grey.shade800,
-                        ),
-                      ),
-                      if (task.description.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          task.description,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: Colors.grey.shade600,
-                            decoration: task.status == 'DONE' ? TextDecoration.lineThrough : null,
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      _buildMetadata(assignedName),
-                    ],
+                Text(
+                  task.title,
+                  style: TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.w600,
+                    color: isCompleted ? _kSubtext : _kText,
+                    decoration: isCompleted ? TextDecoration.lineThrough : null,
+                    decorationColor: _kSubtext,
                   ),
                 ),
-                if (canEdit)
-                  PopupMenuButton<String>(
-                    icon: Icon(Icons.more_vert, color: Colors.grey.shade600),
-                    onSelected: (value) {
-                      if (value == 'edit') {
-                        _editTask(context);
-                      } else if (value == 'delete') {
-                        _deleteTask(context);
-                      } else if (value == 'TODO' || value == 'PROG' || value == 'DONE') {
-                        _updateStatus(context, value);
-                      }
-                    },
-                    itemBuilder: (context) => [
-                      const PopupMenuItem(value: 'TODO', child: Text('To Do')),
-                      const PopupMenuItem(value: 'PROG', child: Text('In Progress')),
-                      const PopupMenuItem(value: 'DONE', child: Text('Done')),
-                      const PopupMenuDivider(),
-                      const PopupMenuItem(value: 'edit', child: Row(
-                        children: [Icon(Icons.edit, size: 18), SizedBox(width: 8), Text('Edit')],
-                      )),
-                      const PopupMenuItem(value: 'delete', child: Row(
-                        children: [Icon(Icons.delete, size: 18, color: Colors.red), SizedBox(width: 8), Text('Delete', style: TextStyle(color: Colors.red))],
-                      )),
-                    ],
+                if (task.description != null && task.description!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(task.description!, style: const TextStyle(fontSize: 12, color: _kSubtext), maxLines: 1, overflow: TextOverflow.ellipsis),
                   ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMetadata(String? assignedName) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        _buildPriorityBadge(),
-        if (task.categoryDetails != null) _buildCategoryBadge(),
-        if (task.dueDate != null) _buildDueDateBadge(),
-        if (assignedName != null)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: Colors.purple.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: Colors.purple.withOpacity(0.3)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.person, size: 12, color: Colors.purple),
-                const SizedBox(width: 4),
-                Text(assignedName, style: const TextStyle(fontSize: 11, color: Colors.purple, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    _PriorityBadge(priority: task.priority),
+                    if (task.dueDate != null) _DueDateChip(dueDate: task.dueDate!),
+                  ],
+                ),
               ],
             ),
           ),
-      ],
-    );
-  }
-
-  Widget _buildPriorityBadge() {
-    Color color;
-    String label;
-    IconData icon;
-    switch (task.priority) {
-      case 'A':
-        color = Colors.red;
-        label = 'High';
-        icon = Icons.flag;
-        break;
-      case 'M':
-        color = Colors.orange;
-        label = 'Medium';
-        icon = Icons.flag;
-        break;
-      case 'B':
-        color = Colors.green;
-        label = 'Low';
-        icon = Icons.flag;
-        break;
-      default:
-        color = Colors.grey;
-        label = 'None';
-        icon = Icons.flag_outlined;
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withOpacity(0.3)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: color),
-          const SizedBox(width: 4),
-          Text(label, style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w600)),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_horiz, size: 18, color: Color(0xFFADB5BD)),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            onSelected: (v) {
+              if (v == 'edit') showDialog(context: context, builder: (_) => CreateTaskModal(task: task));
+              if (v == 'delete') _delete(context);
+            },
+            itemBuilder: (ctx) => [
+              const PopupMenuItem(value: 'edit', child: Row(children: [Icon(Icons.edit_outlined, size: 16), SizedBox(width: 8), Text('Editar', style: TextStyle(fontSize: 13))])),
+              const PopupMenuItem(value: 'delete', child: Row(children: [Icon(Icons.delete_outline, size: 16, color: Color(0xFFEF4444)), SizedBox(width: 8), Text('Eliminar', style: TextStyle(fontSize: 13, color: Color(0xFFEF4444)))])),
+            ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildCategoryBadge() {
-    final categoryColor = Color(int.parse('0xFF${task.categoryDetails!['color']}'));
-    final categoryName = task.categoryDetails!['nombre'];
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: categoryColor.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: categoryColor.withOpacity(0.3)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(width: 8, height: 8, decoration: BoxDecoration(color: categoryColor, shape: BoxShape.circle)),
-          const SizedBox(width: 4),
-          Text(categoryName, style: TextStyle(fontSize: 11, color: categoryColor, fontWeight: FontWeight.w600)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDueDateBadge() {
-    final dueDate = DateTime.parse(task.dueDate!);
-    final now = DateTime.now();
-    final difference = dueDate.difference(now).inDays;
-    Color color;
-    IconData icon;
-    String label;
-    if (difference < 0) {
-      color = Colors.red;
-      icon = Icons.warning;
-      label = 'Overdue';
-    } else if (difference == 0) {
-      color = Colors.orange;
-      icon = Icons.today;
-      label = 'Today';
-    } else if (difference == 1) {
-      color = Colors.blue;
-      icon = Icons.event;
-      label = 'Tomorrow';
-    } else {
-      color = Colors.grey;
-      icon = Icons.event;
-      label = DateFormat('MMM d').format(dueDate);
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withOpacity(0.3)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: color),
-          const SizedBox(width: 4),
-          Text(label, style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w600)),
-        ],
-      ),
-    );
-  }
-
-  void _updateStatus(BuildContext context, String newStatus) {
+  void _toggle(BuildContext context) {
     final authState = context.read<AuthCubit>().state;
-    if (authState is AuthSuccess) {
-      context.read<TaskCubit>().updateTask(task.id, {'estado': newStatus}, authState.token);
-    }
+    if (authState is! AuthSuccess) return;
+    final newStatus = task.completed ? 'TODO' : 'DONE';
+    context.read<TaskCubit>().updateTask(task.id, {'estado': newStatus}, authState.token);
   }
 
-  void _editTask(BuildContext context) {
+  void _delete(BuildContext context) {
     showDialog(
       context: context,
-      builder: (context) => CreateTaskModal(task: task),
-    );
-  }
-
-  void _deleteTask(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete Task?'),
-        content: Text('Are you sure you want to delete "${task.title}"?'),
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('¿Eliminar tarea?', style: TextStyle(fontWeight: FontWeight.w700)),
+        content: Text('¿Deseas eliminar "${task.title}"?'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-          TextButton(
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
             onPressed: () {
               final authState = context.read<AuthCubit>().state;
-              if (authState is AuthSuccess) {
-                context.read<TaskCubit>().deleteTask(task.id, authState.token);
-              }
-              Navigator.pop(dialogContext);
+              if (authState is AuthSuccess) context.read<TaskCubit>().deleteTask(task.id, authState.token);
+              Navigator.pop(ctx);
             },
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+            child: const Text('Eliminar'),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _MetricSection extends StatelessWidget {
+  final String title;
+  final List<Widget> children;
+  const _MetricSection({required this.title, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            child: Row(children: [Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _kText))]),
+          ),
+          const Divider(height: 1, color: Color(0xFFF3F4F6)),
+          ...children,
+        ],
+      ),
+    );
+  }
+}
+
+class _MetricRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color color;
+  final bool isHighlight;
+  const _MetricRow({required this.label, required this.value, required this.icon, required this.color, this.isHighlight = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: isHighlight ? color.withOpacity(0.04) : null,
+        border: const Border(bottom: BorderSide(color: Color(0xFFF9FAFB), width: 1)),
+      ),
+      child: Row(
+        children: [
+          Container(width: 32, height: 32, decoration: BoxDecoration(color: color.withOpacity(0.1), borderRadius: BorderRadius.circular(8)), child: Icon(icon, size: 16, color: color)),
+          const SizedBox(width: 12),
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 13, color: _kSubtext))),
+          Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: isHighlight ? color : _kText)),
+        ],
+      ),
+    );
+  }
+}
+
+// ── PERSISTENT TAB BAR ────────────────────────────────
+
+class _SliverTabBarDelegate extends SliverPersistentHeaderDelegate {
+  final TabBar tabBar;
+  const _SliverTabBarDelegate(this.tabBar);
+
+  @override
+  double get minExtent => tabBar.preferredSize.height + 1;
+  @override
+  double get maxExtent => tabBar.preferredSize.height + 1;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    return Container(
+      color: Colors.white,
+      child: Column(
+        children: [tabBar, const Divider(height: 1, color: Color(0xFFF3F4F6))],
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(_SliverTabBarDelegate oldDelegate) => false;
+}
+
+// ── BADGES ────────────────────────────────────────────
+
+class _PriorityBadge extends StatelessWidget {
+  final String priority;
+  const _PriorityBadge({required this.priority});
+
+  @override
+  Widget build(BuildContext context) {
+    Color bg; Color text; String label;
+    switch (priority) {
+      case 'A': bg = const Color(0xFFFEE2E2); text = const Color(0xFFDC2626); label = 'Alta'; break;
+      case 'M': bg = const Color(0xFFFEF3C7); text = const Color(0xFFD97706); label = 'Media'; break;
+      default: bg = const Color(0xFFD1FAE5); text = const Color(0xFF059669); label = 'Baja';
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
+      child: Text(label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: text)),
+    );
+  }
+}
+
+class _DueDateChip extends StatelessWidget {
+  final String dueDate;
+  const _DueDateChip({required this.dueDate});
+
+  @override
+  Widget build(BuildContext context) {
+    final date = DateTime.tryParse(dueDate);
+    if (date == null) return const SizedBox.shrink();
+    final diff = date.difference(DateTime.now()).inDays;
+    Color bg; Color text; String label;
+    if (diff < 0) { bg = const Color(0xFFFEE2E2); text = const Color(0xFFDC2626); label = 'Vencida'; }
+    else if (diff == 0) { bg = const Color(0xFFFEF3C7); text = const Color(0xFFD97706); label = 'Hoy'; }
+    else { bg = const Color(0xFFF3F4F6); text = const Color(0xFF6B7280); label = '${date.day}/${date.month}'; }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.calendar_today_outlined, size: 9, color: text),
+        const SizedBox(width: 3),
+        Text(label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: text)),
+      ]),
     );
   }
 }

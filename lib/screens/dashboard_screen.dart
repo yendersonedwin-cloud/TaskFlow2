@@ -6,6 +6,7 @@ import 'views/my_day_screen.dart';
 import 'views/upcoming_tasks_screen.dart';
 import 'views/completed_screen.dart';
 import 'views/category_screen.dart';
+import 'views/workspace_list_screen.dart';
 import 'views/workspace_screen.dart';
 import 'profile_screen.dart';
 import '../bloc/auth/auth_cubit.dart';
@@ -17,14 +18,14 @@ import '../models/category_model.dart';
 import '../bloc/workspace/workspace_cubit.dart';
 import '../bloc/workspace/workspace_state.dart';
 
-// Enum for views
-enum CurrentView {
-  myDay,
-  upcomingTasks,
-  completed,
-  category,
-  workspace,
-}
+const _kGreen = Color(0xFF10B981);
+const _kGreenDark = Color(0xFF059669);
+const _kGreenLight = Color(0xFFD1FAE5);
+const _kBg = Color(0xFFF0F4F8);
+const _kText = Color(0xFF111827);
+const _kSubtext = Color(0xFF6B7280);
+
+enum CurrentView { myDay, upcomingTasks, completed, category, workspaceList, workspace }
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -38,6 +39,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int? _selectedCategoryId;
   int? _selectedWorkspaceId;
   String? _selectedCategoryName;
+  String? _selectedWorkspaceName;
+  int _bottomNavIndex = 0;
 
   @override
   void initState() {
@@ -49,363 +52,493 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final authState = context.read<AuthCubit>().state;
     if (authState is AuthSuccess) {
       context.read<CategoryCubit>().loadCategories(authState.token);
-      // Cargar workspaces del usuario
       try {
         context.read<WorkspaceCubit>().loadWorkspaces(authState.token);
       } catch (_) {}
     }
   }
 
-  void _changeView(
-    CurrentView newView, {
-    int? categoryId,
-    int? workspaceId,
-    String? categoryName,
-  }) {
+  void _changeView(CurrentView newView, {int? categoryId, int? workspaceId, String? categoryName, String? workspaceName}) {
+    _applyViewChange(newView, categoryId: categoryId, workspaceId: workspaceId, categoryName: categoryName, workspaceName: workspaceName);
+    Navigator.pop(context);
+  }
+
+  void _changeViewNoDrawer(CurrentView newView, {int? categoryId, int? workspaceId, String? categoryName, String? workspaceName}) {
+    _applyViewChange(newView, categoryId: categoryId, workspaceId: workspaceId, categoryName: categoryName, workspaceName: workspaceName);
+  }
+
+  void _applyViewChange(CurrentView newView, {int? categoryId, int? workspaceId, String? categoryName, String? workspaceName}) {
     final authState = context.read<AuthCubit>().state;
-    
     if (authState is AuthSuccess) {
       final token = authState.token;
       final taskCubit = context.read<TaskCubit>();
-
-      // Disparamos la carga según la vista a la que vamos
       switch (newView) {
-      case CurrentView.myDay:
-        taskCubit.loadPersonalTasks(token);
-        break;
-      case CurrentView.upcomingTasks:
-        taskCubit.loadUpcomingTasks(token); // <--- Nuevo método
-        break;
-      case CurrentView.completed:
-        taskCubit.loadCompletedTasks(token); // <--- Nuevo método
-        break;
-      case CurrentView.workspace:
-        if (workspaceId != null) {
-          taskCubit.loadWorkspaceTasks(workspaceId, token);
-        }
-        break;
-      case CurrentView.category:
-        taskCubit.emitLoading(); // Limpia mientras implementas carga por categoría
-        break;
+        case CurrentView.myDay:
+          taskCubit.loadPersonalTasks(token);
+          break;
+        case CurrentView.upcomingTasks:
+          taskCubit.loadUpcomingTasks(token);
+          break;
+        case CurrentView.completed:
+          taskCubit.loadCompletedTasks(token);
+          break;
+        case CurrentView.workspace:
+          if (workspaceId != null) taskCubit.loadWorkspaceTasks(workspaceId, token);
+          break;
+        case CurrentView.workspaceList:
+          context.read<WorkspaceCubit>().loadWorkspaces(token);
+          break;
+        case CurrentView.category:
+          taskCubit.emitLoading();
+          break;
+      }
     }
-    }
-
     setState(() {
       _currentView = newView;
       _selectedCategoryId = categoryId;
       _selectedWorkspaceId = workspaceId;
       _selectedCategoryName = categoryName;
+      _selectedWorkspaceName = workspaceName;
     });
-    
-    Navigator.pop(context); // Cierra el drawer
   }
 
   String _getViewTitle() {
     switch (_currentView) {
-      case CurrentView.myDay:
-        return 'My Day';
-      case CurrentView.upcomingTasks:
-        return 'Upcoming Tasks';
-      case CurrentView.completed:
-        return 'Completed';
-      case CurrentView.category:
-        return _selectedCategoryName ?? 'Category';
-      case CurrentView.workspace:
-        return 'Workspace';
+      case CurrentView.myDay: return 'Inicio';
+      case CurrentView.upcomingTasks: return 'Mis Tareas';
+      case CurrentView.completed: return 'Completadas';
+      case CurrentView.category: return _selectedCategoryName ?? 'Categoría';
+      case CurrentView.workspaceList: return 'Equipos';
+      case CurrentView.workspace: return _selectedWorkspaceName ?? 'Equipo';
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
-      appBar: AppBar(
-        title: Text(
-          _getViewTitle(),
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            color: Color(0xFF2D3142),
-          ),
-        ),
-        backgroundColor: Colors.white,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: Color(0xFF2D3142)),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add_task),
-            onPressed: () {
-              showDialog(
-                context: context,
-                builder: (context) => const CreateTaskModal(),
-              );
-            },
-          ),
-          IconButton(
-            icon: const Icon(Icons.notifications_none),
-            onPressed: () {
-              // TODO: Implement notifications
-            },
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
+      backgroundColor: _kBg,
+      appBar: _buildAppBar(),
       drawer: _buildDrawer(),
-      body: _buildMainContent(),
+      body: RepaintBoundary(child: _buildMainContent()),
+      bottomNavigationBar: _buildBottomAppBar(),
+      floatingActionButton: _buildFAB(),
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
     );
   }
 
-  // ========== DRAWER ==========
-
-  Widget _buildDrawer() {
-    return Drawer(
-      child: Container(
-        color: Colors.white,
-        child: Column(
+  PreferredSizeWidget _buildAppBar() {
+    return AppBar(
+      title: Text(_getViewTitle()),
+      backgroundColor: Colors.white,
+      elevation: 0,
+      surfaceTintColor: Colors.white,
+      iconTheme: const IconThemeData(color: _kText),
+      actions: [
+        Stack(
           children: [
-            _buildDrawerHeader(),
-            const Divider(height: 1),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                children: [
-                  _buildMainNavigation(),
-                  const SizedBox(height: 16),
-                  _buildCategoriesSection(),
-                  const SizedBox(height: 16),
-                  _buildWorkspacesSection(),
-                ],
+            IconButton(
+              icon: const Icon(Icons.notifications_outlined, size: 22),
+              onPressed: () {},
+              color: _kText,
+            ),
+            Positioned(
+              right: 10,
+              top: 10,
+              child: Container(
+                width: 8,
+                height: 8,
+                decoration: const BoxDecoration(
+                  color: _kGreen,
+                  shape: BoxShape.circle,
+                ),
               ),
             ),
-            const Divider(height: 1),
-            _buildDrawerFooter(),
+          ],
+        ),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
+
+  // ── BOTTOM NAV ────────────────────────────────────────
+  Widget _buildBottomAppBar() {
+    return BottomAppBar(
+      color: Colors.white,
+      elevation: 16,
+      surfaceTintColor: Colors.white,
+      shadowColor: Colors.black.withOpacity(0.08),
+      shape: const CircularNotchedRectangle(),
+      notchMargin: 8,
+      height: 64,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _navItem(Icons.home_outlined, Icons.home_rounded, 'Inicio', 0, () {
+            setState(() => _bottomNavIndex = 0);
+            _changeViewNoDrawer(CurrentView.myDay);
+          }),
+          _navItem(Icons.check_box_outlined, Icons.check_box_rounded, 'Tareas', 1, () {
+            setState(() => _bottomNavIndex = 1);
+            _changeViewNoDrawer(CurrentView.upcomingTasks);
+          }),
+          const SizedBox(width: 56),
+          _navItem(Icons.group_outlined, Icons.group_rounded, 'Equipos', 2, () {
+            setState(() => _bottomNavIndex = 2);
+            _changeViewNoDrawer(CurrentView.workspaceList);
+          }),
+          _navItem(Icons.person_outline, Icons.person_rounded, 'Perfil', 3, () {
+            setState(() => _bottomNavIndex = 3);
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen()));
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _navItem(IconData icon, IconData activeIcon, String label, int index, VoidCallback onTap) {
+    final isActive = _bottomNavIndex == index;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: SizedBox(
+        width: 64,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              isActive ? activeIcon : icon,
+              color: isActive ? _kGreen : const Color(0xFFADB5BD),
+              size: 22,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: isActive ? FontWeight.w600 : FontWeight.w400,
+                color: isActive ? _kGreen : const Color(0xFFADB5BD),
+                letterSpacing: 0.1,
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildDrawerHeader() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(24, 50, 24, 24),
-      child: Row(
+  Widget _buildFAB() {
+    return FloatingActionButton(
+      onPressed: () => showDialog(
+        context: context,
+        builder: (context) => const CreateTaskModal(),
+      ),
+      backgroundColor: _kGreen,
+      foregroundColor: Colors.white,
+      elevation: 4,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: const Icon(Icons.add_rounded, size: 28),
+    );
+  }
+
+  // ── DRAWER ────────────────────────────────────────────
+  Widget _buildDrawer() {
+    return Drawer(
+      backgroundColor: Colors.white,
+      width: 290,
+      child: Column(
         children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: Colors.purple.shade50,
-              borderRadius: BorderRadius.circular(8),
+          _buildDrawerHeader(),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              children: [
+                _buildSectionLabel('GENERAL'),
+                _buildMenuItem(icon: Icons.home_rounded, label: 'Inicio', isSelected: _currentView == CurrentView.myDay, onTap: () => _changeView(CurrentView.myDay)),
+                _buildMenuItem(icon: Icons.check_box_rounded, label: 'Mis Tareas', isSelected: _currentView == CurrentView.upcomingTasks, onTap: () => _changeView(CurrentView.upcomingTasks)),
+                _buildMenuItem(icon: Icons.check_circle_rounded, label: 'Completadas', isSelected: _currentView == CurrentView.completed, onTap: () => _changeView(CurrentView.completed)),
+                const SizedBox(height: 8),
+                _buildDivider(),
+                const SizedBox(height: 8),
+                _buildSectionLabel('CATEGORÍAS', action: IconButton(
+                  icon: const Icon(Icons.add_rounded, size: 16, color: _kSubtext),
+                  onPressed: () { Navigator.pop(context); _showCreateCategoryDialog(); },
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                )),
+                _buildCategoriesSection(),
+                const SizedBox(height: 8),
+                _buildDivider(),
+                const SizedBox(height: 8),
+                _buildSectionLabel('EQUIPOS', action: IconButton(
+                  icon: const Icon(Icons.add_rounded, size: 16, color: _kSubtext),
+                  onPressed: () { Navigator.pop(context); _showCreateWorkspaceDialog(); },
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                )),
+                _buildWorkspacesDrawerSection(),
+                const SizedBox(height: 16),
+              ],
             ),
-            child: const Icon(Icons.task_alt, color: Colors.purple, size: 24),
           ),
-          const SizedBox(width: 12),
-          const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'TaskFlow',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              Text(
-                'Productivity Center',
-                style: TextStyle(fontSize: 11, color: Colors.grey),
-              ),
-            ],
-          ),
+          _buildDivider(),
+          _buildDrawerFooter(),
         ],
       ),
     );
   }
 
-  Widget _buildMainNavigation() {
-    return Column(
-      children: [
-        _buildMenuItem(
-          icon: Icons.wb_sunny_outlined,
-          label: 'My Day',
-          isSelected: _currentView == CurrentView.myDay,
-          onTap: () => _changeView(CurrentView.myDay),
-        ),
-        _buildMenuItem(
-          icon: Icons.calendar_today_outlined,
-          label: 'Upcoming Tasks',
-          isSelected: _currentView == CurrentView.upcomingTasks,
-          onTap: () => _changeView(CurrentView.upcomingTasks),
-        ),
-        _buildMenuItem(
-          icon: Icons.check_circle_outline,
-          label: 'Completed',
-          isSelected: _currentView == CurrentView.completed,
-          onTap: () => _changeView(CurrentView.completed),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCategoriesSection() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+  Widget _buildDrawerHeader() {
+    return BlocBuilder<AuthCubit, AuthState>(
+      builder: (context, state) {
+        String username = 'Usuario';
+        if (state is AuthSuccess && state.userId > 0) username = 'Usuario ${state.userId}';
+        return Container(
+          padding: const EdgeInsets.fromLTRB(20, 52, 20, 16),
+          decoration: const BoxDecoration(color: Colors.white),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'CATEGORIES',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.grey,
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [_kGreen, _kGreenDark],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(12),
                 ),
+                child: const Icon(Icons.task_alt_rounded, color: Colors.white, size: 22),
               ),
-              IconButton(
-                icon: const Icon(Icons.add, size: 18),
-                onPressed: () {
-                  Navigator.pop(context);
-                  _showCreateCategoryDialog();
-                },
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'TaskFlow',
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _kText, letterSpacing: -0.5),
+                    ),
+                    Text(
+                      'Hola, $username 👋',
+                      style: const TextStyle(fontSize: 12, color: _kSubtext),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
-        ),
-        BlocBuilder<CategoryCubit, CategoryState>(
-          builder: (context, state) {
-            if (state is CategoryLoading) {
-              return const Padding(
-                padding: EdgeInsets.all(16),
-                child: Center(
-                  child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                ),
-              );
-            }
+        );
+      },
+    );
+  }
 
-            if (state is CategoryLoaded) {
-              if (state.categories.isEmpty) {
-                return const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Text(
-                    'No categories',
-                    style: TextStyle(color: Colors.grey, fontSize: 12),
-                  ),
-                );
-              }
+  Widget _buildSectionLabel(String label, {Widget? action}) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.grey.shade400, letterSpacing: 1.0),
+            ),
+          ),
+          if (action != null) action,
+        ],
+      ),
+    );
+  }
 
-              return Column(
-                children: state.categories.map((category) {
-                  return _buildCategoryItem(category);
-                }).toList(),
-              );
-            }
+  Widget _buildDivider() => const Divider(height: 1, color: Color(0xFFF3F4F6), indent: 16, endIndent: 16);
 
-            return const SizedBox.shrink();
-          },
-        ),
-      ],
+  Widget _buildCategoriesSection() {
+    return BlocBuilder<CategoryCubit, CategoryState>(
+      builder: (context, state) {
+        if (state is CategoryLoading) {
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: _kGreen))),
+          );
+        }
+        if (state is CategoryLoaded) {
+          if (state.categories.isEmpty) {
+            return _buildEmptyDrawerItem('Sin categorías aún');
+          }
+          return Column(children: state.categories.map((cat) => _buildCategoryItem(cat)).toList());
+        }
+        return const SizedBox.shrink();
+      },
+    );
+  }
+
+  Widget _buildEmptyDrawerItem(String text) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      child: Text(text, style: TextStyle(color: Colors.grey.shade400, fontSize: 12)),
     );
   }
 
   Widget _buildCategoryItem(Category category) {
-    final isSelected = _currentView == CurrentView.category &&
-        _selectedCategoryId == category.id;
-
-    // 1. Tu lógica de colores (la dejamos igualita)
-    final Map<String, Color> namedColors = {
-      'rojo': Colors.red, 'azul': Colors.blue, 'verde': Colors.green,
-      'amarillo': Colors.yellow, 'gris': Colors.grey,
-    };
+    final isSelected = _currentView == CurrentView.category && _selectedCategoryId == category.id;
     Color dotColor = Colors.grey;
     try {
-      final colorString = category.color.trim();
-      if (colorString.isNotEmpty) {
-        String hex = colorString.replaceAll('#', '');
-        if (hex.length == 6) hex = 'FF$hex';
-        dotColor = Color(int.parse(hex, radix: 16));
-      }
-    } catch (_) {
-      final name = (category.color).toLowerCase().trim();
-      if (namedColors.containsKey(name)) dotColor = namedColors[name]!;
-    }
+      final colorString = category.color.trim().replaceAll('#', '');
+      final hex = colorString.length == 6 ? 'FF$colorString' : colorString;
+      dotColor = Color(int.parse(hex, radix: 16));
+    } catch (_) {}
 
-    // 2. El diseño del renglón
     return ListTile(
       dense: true,
+      contentPadding: const EdgeInsets.only(left: 16, right: 8),
       leading: Container(
-        width: 12, height: 12,
+        width: 10, height: 10,
         decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
       ),
       title: Text(
         category.name,
-        style: TextStyle(
-          fontSize: 14,
-          color: isSelected ? Colors.purple : Colors.black87,
-          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-        ),
+        style: TextStyle(fontSize: 13, color: isSelected ? _kGreen : _kText, fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400),
       ),
-      
-      // --- ESTA ES LA PARTE QUE ME PREGUNTASTE ---
-      // Ponemos los botones al final (derecha)
       trailing: Row(
-        mainAxisSize: MainAxisSize.min, 
+        mainAxisSize: MainAxisSize.min,
         children: [
-          // BOTÓN EDITAR
-          IconButton(
-            icon: const Icon(Icons.edit_outlined, size: 16, color: Colors.blueGrey),
-            onPressed: () => _showEditCategoryModal(context, category),
-          ),
-          // BOTÓN ELIMINAR
-          IconButton(
-            icon: const Icon(Icons.delete_outline, size: 16, color: Colors.redAccent),
-            onPressed: () => _confirmDeleteCategory(context, category),
-          ),
+          InkWell(onTap: () => _showEditCategoryModal(context, category), borderRadius: BorderRadius.circular(6), child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.edit_outlined, size: 13, color: _kSubtext))),
+          InkWell(onTap: () => _confirmDeleteCategory(context, category), borderRadius: BorderRadius.circular(6), child: const Padding(padding: EdgeInsets.all(4), child: Icon(Icons.delete_outline, size: 13, color: Color(0xFFEF4444)))),
         ],
       ),
-      // -------------------------------------------
-
       selected: isSelected,
-      selectedTileColor: Colors.purple.shade50,
-      onTap: () => _changeView(
-        CurrentView.category,
-        categoryId: category.id,
-        categoryName: category.name,
+      selectedTileColor: _kGreenLight,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      onTap: () => _changeView(CurrentView.category, categoryId: category.id, categoryName: category.name),
+    );
+  }
+
+  Widget _buildWorkspacesDrawerSection() {
+    return BlocBuilder<WorkspaceCubit, WorkspaceState>(
+      builder: (context, state) {
+        // Ver todos
+        final items = <Widget>[
+          _buildMenuItem(
+            icon: Icons.grid_view_rounded,
+            label: 'Ver todos los equipos',
+            isSelected: _currentView == CurrentView.workspaceList,
+            onTap: () => _changeView(CurrentView.workspaceList),
+          ),
+          _buildMenuItem(
+            icon: Icons.login_rounded,
+            label: 'Unirse con código',
+            isSelected: false,
+            onTap: () { Navigator.pop(context); _showJoinWorkspaceDialog(); },
+            iconColor: _kSubtext,
+          ),
+        ];
+
+        if (state is WorkspaceLoaded && state.workspaces.isNotEmpty) {
+          for (final w in state.workspaces) {
+            final id = (w is Map && w['id'] is int) ? w['id'] as int : null;
+            final nombre = (w is Map && w['nombre'] != null) ? w['nombre'].toString() : 'Workspace';
+            final emoji = (w is Map && w['emoji'] != null) ? w['emoji'].toString() : '🚀';
+            items.add(ListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+              leading: Container(
+                width: 28, height: 28,
+                decoration: BoxDecoration(color: _kGreenLight, borderRadius: BorderRadius.circular(8)),
+                child: Center(child: Text(emoji, style: const TextStyle(fontSize: 14))),
+              ),
+              title: Text(nombre, style: const TextStyle(fontSize: 13, color: _kText), maxLines: 1, overflow: TextOverflow.ellipsis),
+              selected: _currentView == CurrentView.workspace && _selectedWorkspaceId == id,
+              selectedTileColor: _kGreenLight,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              onTap: () => _changeView(CurrentView.workspace, workspaceId: id, workspaceName: nombre),
+            ));
+          }
+        }
+
+        return Column(children: items);
+      },
+    );
+  }
+
+  Widget _buildMenuItem({required IconData icon, required String label, required bool isSelected, required VoidCallback onTap, Color? iconColor}) {
+    return ListTile(
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+      leading: Icon(icon, size: 18, color: isSelected ? _kGreen : (iconColor ?? _kSubtext)),
+      title: Text(
+        label,
+        style: TextStyle(fontSize: 13, color: isSelected ? _kGreen : _kText, fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400),
+      ),
+      selected: isSelected,
+      selectedTileColor: _kGreenLight,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      onTap: onTap,
+    );
+  }
+
+  Widget _buildDrawerFooter() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 28),
+      child: Column(
+        children: [
+          _buildMenuItem(icon: Icons.person_outline, label: 'Mi Perfil', isSelected: false, onTap: () {
+            Navigator.pop(context);
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen()));
+          }),
+          _buildMenuItem(icon: Icons.settings_outlined, label: 'Configuración', isSelected: false, onTap: () => Navigator.pop(context)),
+          ListTile(
+            dense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            leading: const Icon(Icons.logout_rounded, size: 18, color: Color(0xFFEF4444)),
+            title: const Text('Cerrar sesión', style: TextStyle(fontSize: 13, color: Color(0xFFEF4444), fontWeight: FontWeight.w500)),
+            onTap: () { Navigator.pop(context); _confirmSignOut(); },
+          ),
+        ],
       ),
     );
   }
 
+  // ── MAIN CONTENT ──────────────────────────────────────
+  Widget _buildMainContent() {
+    switch (_currentView) {
+      case CurrentView.myDay: return const MyDayScreen();
+      case CurrentView.upcomingTasks: return const UpcomingTasksScreen();
+      case CurrentView.completed: return const CompletedScreen();
+      case CurrentView.category: return CategoryScreen(categoryId: _selectedCategoryId!);
+      case CurrentView.workspaceList: return WorkspaceListScreen(
+        onWorkspaceTap: (id, name) {
+          _changeViewNoDrawer(CurrentView.workspace, workspaceId: id, workspaceName: name);
+          setState(() => _bottomNavIndex = 2);
+        },
+      );
+      case CurrentView.workspace: return WorkspaceScreen(workspaceId: _selectedWorkspaceId);
+    }
+  }
 
-  // 1. FUNCIÓN PARA MOSTRAR EL MODAL DE EDICIÓN
+  // ── DIALOGS ───────────────────────────────────────────
   void _showEditCategoryModal(BuildContext context, Category category) {
     final nameController = TextEditingController(text: category.name);
-
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Editar Categoría'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Editar categoría', style: TextStyle(fontWeight: FontWeight.w700)),
         content: TextField(
           controller: nameController,
-          decoration: const InputDecoration(labelText: 'Nombre de la categoría'),
+          decoration: InputDecoration(labelText: 'Nombre', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancelar'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
           ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: _kGreen, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
             onPressed: () {
               final authState = context.read<AuthCubit>().state;
               if (authState is AuthSuccess) {
-                // Aquí llamamos a tu Cubit con los datos sueltos
-                context.read<CategoryCubit>().updateCategory(
-                      category.id,
-                      nameController.text,
-                      category.color, // Mantenemos el color actual
-                      authState.token,
-                    );
+                context.read<CategoryCubit>().updateCategory(category.id, nameController.text, category.color, authState.token);
                 Navigator.pop(dialogContext);
               }
             },
@@ -416,330 +549,83 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // 2. FUNCIÓN PARA MOSTRAR EL DIÁLOGO DE ELIMINACIÓN
   void _confirmDeleteCategory(BuildContext context, Category category) {
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('¿Eliminar categoría?'),
-        content: Text('¿Estás segura de eliminar "${category.name}"?'),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('¿Eliminar categoría?', style: TextStyle(fontWeight: FontWeight.w700)),
+        content: Text('¿Deseas eliminar "${category.name}"?'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancelar'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
           TextButton(
             onPressed: () {
               final authState = context.read<AuthCubit>().state;
               if (authState is AuthSuccess) {
-                // Llamamos a borrar usando el ID y el Token
-                context.read<CategoryCubit>().deleteCategory(
-                      category.id,
-                      authState.token,
-                    );
+                context.read<CategoryCubit>().deleteCategory(category.id, authState.token);
                 Navigator.pop(dialogContext);
               }
             },
-            child: const Text('Eliminar', style: TextStyle(color: Colors.red)),
+            child: const Text('Eliminar', style: TextStyle(color: Color(0xFFEF4444))),
           ),
         ],
       ),
     );
   }
-
-  Widget _buildWorkspacesSection() {
-    return ExpansionTile(
-      leading: const Icon(Icons.group_work_outlined, size: 20),
-      title: const Text(
-        'TEAM WORKSPACES',
-        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-      ),
-      children: [
-        ListTile(
-          dense: true,
-          leading: const Icon(Icons.add, size: 18),
-          title: const Text('Create Workspace', style: TextStyle(fontSize: 13)),
-          onTap: () {
-            Navigator.pop(context);
-            _showCreateWorkspaceDialog();
-          },
-        ),
-        ListTile(
-          dense: true,
-          leading: const Icon(Icons.login, size: 18),
-          title: const Text('Join Workspace', style: TextStyle(fontSize: 13)),
-          onTap: () {
-            Navigator.pop(context);
-            _showJoinWorkspaceDialog();
-          },
-        ),
-        const Divider(),
-        // Mostrar lista de workspaces si hay datos
-        BlocBuilder<WorkspaceCubit, WorkspaceState>(
-          builder: (context, state) {
-            if (state is WorkspaceLoading) {
-              return const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: SizedBox(
-                  height: 24,
-                  width: 24,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              );
-            }
-            if (state is WorkspaceLoaded) {
-              if (state.workspaces.isEmpty) {
-                return const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Text('No workspaces', style: TextStyle(color: Colors.grey, fontSize: 12)),
-                );
-              }
-              return Column(
-                children: state.workspaces.map((w) {
-                  final id = (w is Map && w['id'] is int) ? w['id'] as int : null;
-                  final nombre = (w is Map && w['nombre'] != null) ? w['nombre'].toString() : 'Workspace';
-                  final descripcion = (w is Map && w['descripcion'] != null) ? w['descripcion'].toString() : null;
-                  return ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.workspaces_filled, size: 18),
-                    title: Text(nombre, style: const TextStyle(fontSize: 13)),
-                    subtitle: descripcion != null ? Text(descripcion, maxLines: 1, overflow: TextOverflow.ellipsis) : null,
-                    onTap: () {
-                      _changeView(CurrentView.workspace, workspaceId: id);
-                    },
-                  );
-                }).toList(),
-              );
-            }
-            if (state is WorkspaceError) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Text(state.message, style: const TextStyle(color: Colors.red, fontSize: 12)),
-              );
-            }
-            return const SizedBox.shrink();
-          },
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMenuItem({
-    required IconData icon,
-    required String label,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
-    return ListTile(
-      leading: Icon(icon, color: isSelected ? Colors.purple : Colors.grey),
-      title: Text(
-        label,
-        style: TextStyle(
-          color: isSelected ? Colors.purple : Colors.black87,
-          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-        ),
-      ),
-      selected: isSelected,
-      selectedTileColor: Colors.purple.shade50,
-      onTap: onTap,
-    );
-  }
-
-  Widget _buildDrawerFooter() {
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        children: [
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.person, size: 20),
-            title: const Text('Mi Perfil', style: TextStyle(fontSize: 13)),
-            onTap: () {
-              Navigator.pop(context);
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const ProfileScreen()),
-              );
-            },
-          ),
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.settings, size: 20),
-            title: const Text('Settings', style: TextStyle(fontSize: 13)),
-            onTap: () {
-              Navigator.pop(context);
-              // TODO: Navigate to settings
-            },
-          ),
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.logout, size: 20, color: Colors.redAccent),
-            title: const Text(
-              'Sign Out',
-              style: TextStyle(fontSize: 13, color: Colors.redAccent),
-            ),
-            onTap: () {
-              Navigator.pop(context);
-              _confirmSignOut();
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ========== MAIN CONTENT ==========
-
-  Widget _buildMainContent() {
-    switch (_currentView) {
-      case CurrentView.myDay:
-        return const MyDayScreen();
-      case CurrentView.upcomingTasks:
-        return const UpcomingTasksScreen();
-      case CurrentView.completed:
-        return const CompletedScreen();
-      case CurrentView.category:
-        return CategoryScreen(categoryId: _selectedCategoryId!);
-      case CurrentView.workspace:
-        return WorkspaceScreen(workspaceId: _selectedWorkspaceId);
-    }
-  }
-
-  // ========== DIALOGS ==========
 
   void _showCreateCategoryDialog() {
-    final TextEditingController nameController = TextEditingController();
-    // Color por defecto (sin '#', mayúsculas)
+    final nameController = TextEditingController();
     String selectedColorHex = 'FF6B6B';
-
     showDialog(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setState) {
-          // Lista de colores disponibles (hex sin '#')
-          final List<Map<String, String>> palette = [
-            {'name': 'Rojo', 'hex': 'FF6B6B'},
-            {'name': 'Azul', 'hex': '4D8AFF'},
-            {'name': 'Verde', 'hex': '34D399'},
-            {'name': 'Amarillo', 'hex': 'FACC15'},
-            {'name': 'Morado', 'hex': '8B5CF6'},
-            {'name': 'Naranja', 'hex': 'FF8A4C'},
+        builder: (context, setModalState) {
+          final palette = [
+            {'name': 'Rojo', 'hex': 'FF6B6B'}, {'name': 'Azul', 'hex': '4D8AFF'},
+            {'name': 'Verde', 'hex': '34D399'}, {'name': 'Amarillo', 'hex': 'FACC15'},
+            {'name': 'Morado', 'hex': '8B5CF6'}, {'name': 'Naranja', 'hex': 'FF8A4C'},
           ];
-
-          Widget _buildColorCircle(String hex) {
-            final bool isSelected = selectedColorHex.toUpperCase() == hex.toUpperCase();
-            Color color;
-            try {
-              // Soporta RRGGBB o AARRGGBB; si es RRGGBB añadimos alpha FF
-              final cleaned = hex.replaceAll('#', '').toUpperCase();
-              if (cleaned.length == 6) {
-                color = Color(int.parse('0xFF$cleaned'));
-              } else if (cleaned.length == 8) {
-                color = Color(int.parse('0x$cleaned'));
-              } else {
-                color = Colors.grey;
-              }
-            } catch (_) {
-              color = Colors.grey;
-            }
-
-            return GestureDetector(
-              onTap: () {
-                setState(() {
-                  selectedColorHex = hex.replaceAll('#', '').toUpperCase();
-                });
-              },
-              child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 6),
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
-                  border: isSelected
-                      ? Border.all(color: Colors.black.withOpacity(0.6), width: 2)
-                      : Border.all(color: Colors.transparent, width: 2),
-                  boxShadow: isSelected
-                      ? [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.12),
-                            blurRadius: 4,
-                            offset: const Offset(0, 2),
-                          )
-                        ]
-                      : null,
-                ),
-                child: isSelected
-                    ? const Icon(Icons.check, size: 18, color: Colors.white)
-                    : null,
-              ),
-            );
-          }
-
           return AlertDialog(
-            title: const Text('New Category'),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            title: const Text('Nueva categoría', style: TextStyle(fontWeight: FontWeight.w700)),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
-                  controller: nameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Name',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
+                TextField(controller: nameController, decoration: InputDecoration(labelText: 'Nombre', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
                 const SizedBox(height: 16),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Choose color',
-                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: palette.map((p) => _buildColorCircle(p['hex']!)).toList(),
-                  ),
+                Row(
+                  children: palette.map((p) {
+                    final hex = p['hex']!;
+                    final isSelected = selectedColorHex.toUpperCase() == hex.toUpperCase();
+                    Color color;
+                    try { color = Color(int.parse('0xFF$hex')); } catch (_) { color = Colors.grey; }
+                    return GestureDetector(
+                      onTap: () => setModalState(() => selectedColorHex = hex),
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 8),
+                        width: 30, height: 30,
+                        decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: isSelected ? Border.all(color: Colors.black45, width: 2) : null),
+                        child: isSelected ? const Icon(Icons.check, size: 14, color: Colors.white) : null,
+                      ),
+                    );
+                  }).toList(),
                 ),
               ],
             ),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Cancel'),
-              ),
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
               ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.purple,
-                  foregroundColor: Colors.white,
-                ),
+                style: ElevatedButton.styleFrom(backgroundColor: _kGreen, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
                 onPressed: () {
                   final name = nameController.text.trim();
-                  if (name.isEmpty) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Name is required')),
-                    );
-                    return;
-                  }
-
-                  // Normalizar color: quitar '#' y pasar a mayúsculas
-                  String normalized = selectedColorHex.replaceAll('#', '').toUpperCase();
-
-                  // Enviar al cubit (CategoryCubit.createCategory)
+                  if (name.isEmpty) return;
                   final authState = context.read<AuthCubit>().state;
                   if (authState is AuthSuccess) {
-                    context.read<CategoryCubit>().createCategory(
-                          name,
-                          normalized,
-                          authState.token,
-                        );
+                    context.read<CategoryCubit>().createCategory(name, selectedColorHex.replaceAll('#', '').toUpperCase(), authState.token);
                   }
-
                   Navigator.pop(dialogContext);
                 },
-                child: const Text('Create'),
+                child: const Text('Crear'),
               ),
             ],
           );
@@ -748,136 +634,101 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // DIALOG: Crear Workspace
   void _showCreateWorkspaceDialog() {
-    final TextEditingController nameController = TextEditingController();
-    final TextEditingController descController = TextEditingController();
+    final nameController = TextEditingController();
+    final descController = TextEditingController();
     bool isLoading = false;
-
     showDialog(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setState) {
-          return AlertDialog(
-            title: const Text('Create Workspace'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameController,
-                  decoration: const InputDecoration(labelText: 'Name', border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: descController,
-                  decoration: const InputDecoration(labelText: 'Description', border: OutlineInputBorder()),
-                  maxLines: 2,
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-              ElevatedButton(
-                onPressed: isLoading
-                    ? null
-                    : () async {
-                        final name = nameController.text.trim();
-                        final desc = descController.text.trim();
-                        if (name.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Name is required')));
-                          return;
-                        }
-                        final authState = context.read<AuthCubit>().state;
-                        if (authState is! AuthSuccess) {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Not authenticated')));
-                          return;
-                        }
-
-                        setState(() => isLoading = true);
-                        try {
-                          final success = await context.read<WorkspaceCubit>().createWorkspace(name, desc, authState.token);
-                          setState(() => isLoading = false);
-                          if (success) {
-                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Workspace created')));
-                            await context.read<WorkspaceCubit>().loadWorkspaces(authState.token);
-                            Navigator.pop(dialogContext);
-                          } else {
-                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not create workspace')));
-                          }
-                        } catch (e) {
-                          setState(() => isLoading = false);
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
-                        }
-                      },
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.purple),
-                child: isLoading ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Text('Create'),
-              ),
+        builder: (context, setModalState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text('Crear equipo', style: TextStyle(fontWeight: FontWeight.w700)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameController, decoration: InputDecoration(labelText: 'Nombre del equipo', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+              const SizedBox(height: 12),
+              TextField(controller: descController, decoration: InputDecoration(labelText: 'Descripción', border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))), maxLines: 2),
             ],
-          );
-        },
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: _kGreen, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+              onPressed: isLoading ? null : () async {
+                final name = nameController.text.trim();
+                final desc = descController.text.trim();
+                if (name.isEmpty) return;
+                final authState = context.read<AuthCubit>().state;
+                if (authState is! AuthSuccess) return;
+                setModalState(() => isLoading = true);
+                try {
+                  final success = await context.read<WorkspaceCubit>().createWorkspace(name, desc, authState.token);
+                  setModalState(() => isLoading = false);
+                  if (success) {
+                    await context.read<WorkspaceCubit>().loadWorkspaces(authState.token);
+                    Navigator.pop(dialogContext);
+                  }
+                } catch (_) { setModalState(() => isLoading = false); }
+              },
+              child: isLoading ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Text('Crear'),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  // DIALOG: Unirse a Workspace por código
   void _showJoinWorkspaceDialog() {
-    final TextEditingController codeController = TextEditingController();
+    final codeController = TextEditingController();
     bool isLoading = false;
-
     showDialog(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setState) {
-          return AlertDialog(
-            title: const Text('Join Workspace'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: codeController,
-                  decoration: const InputDecoration(labelText: 'Access Code', border: OutlineInputBorder()),
+        builder: (context, setModalState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text('Unirse con código', style: TextStyle(fontWeight: FontWeight.w700)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Ingresa el código que te compartió el administrador del equipo.', style: TextStyle(fontSize: 13, color: _kSubtext)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: codeController,
+                textCapitalization: TextCapitalization.characters,
+                decoration: InputDecoration(
+                  labelText: 'Código de acceso',
+                  prefixIcon: const Icon(Icons.tag_rounded, size: 18),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 ),
-              ],
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-              ElevatedButton(
-                onPressed: isLoading
-                    ? null
-                    : () async {
-                        final code = codeController.text.trim();
-                        if (code.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Code is required')));
-                          return;
-                        }
-                        final authState = context.read<AuthCubit>().state;
-                        if (authState is! AuthSuccess) {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Not authenticated')));
-                          return;
-                        }
-
-                        setState(() => isLoading = true);
-                        try {
-                          final success = await context.read<WorkspaceCubit>().joinWorkspace(code, authState.token);
-                          setState(() => isLoading = false);
-                          if (success) {
-                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Joined workspace')));
-                            await context.read<WorkspaceCubit>().loadWorkspaces(authState.token);
-                            Navigator.pop(dialogContext);
-                          } else {
-                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Invalid code or join failed')));
-                          }
-                        } catch (e) {
-                          setState(() => isLoading = false);
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
-                        }
-                      },
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.purple),
-                child: isLoading ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Text('Join'),
               ),
             ],
-          );
-        },
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: _kGreen, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+              onPressed: isLoading ? null : () async {
+                final code = codeController.text.trim();
+                if (code.isEmpty) return;
+                final authState = context.read<AuthCubit>().state;
+                if (authState is! AuthSuccess) return;
+                setModalState(() => isLoading = true);
+                try {
+                  final success = await context.read<WorkspaceCubit>().joinWorkspace(code, authState.token);
+                  setModalState(() => isLoading = false);
+                  if (success) {
+                    await context.read<WorkspaceCubit>().loadWorkspaces(authState.token);
+                    Navigator.pop(dialogContext);
+                  }
+                } catch (_) { setModalState(() => isLoading = false); }
+              },
+              child: isLoading ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Text('Unirse'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -885,39 +736,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void _confirmSignOut() {
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text("Sign Out?"),
-        content: const Text("Are you sure you want to sign out?"),
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('¿Cerrar sesión?', style: TextStyle(fontWeight: FontWeight.w700)),
+        content: const Text('¿Estás seguro de que quieres salir?'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text("Cancel"),
-          ),
-          TextButton(
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
             onPressed: () {
-              // 1) Limpiar estados locales de cubits para evitar que la app quede en estado inconsistente
-              try {
-                context.read<TaskCubit>().reset();
-              } catch (_) {}
-              try {
-                context.read<CategoryCubit>().reset();
-              } catch (_) {}
-              try {
-                context.read<WorkspaceCubit>().reset();
-              } catch (_) {}
-              // 2) Cerrar sesión en AuthCubit (debe emitir estado inicial o similar)
+              try { context.read<TaskCubit>().reset(); } catch (_) {}
+              try { context.read<CategoryCubit>().reset(); } catch (_) {}
+              try { context.read<WorkspaceCubit>().reset(); } catch (_) {}
               context.read<AuthCubit>().logout();
-
-              // 3) Navegar al Login y eliminar historial de rutas
               Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(builder: (context) => const LoginScreen()),
+                MaterialPageRoute(builder: (_) => const LoginScreen()),
                 (route) => false,
               );
             },
-            child: const Text(
-              "Sign Out",
-              style: TextStyle(color: Colors.red),
-            ),
+            child: const Text('Cerrar sesión'),
           ),
         ],
       ),
