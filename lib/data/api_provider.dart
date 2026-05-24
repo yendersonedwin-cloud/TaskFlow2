@@ -3,12 +3,7 @@ import 'package:http/http.dart' as http;
 import '../models/task_model.dart';
 import '../models/category_model.dart';
 import '../models/user_model.dart';
-import 'dart:convert';
-import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
-import '../models/task_model.dart';
-import '../models/category_model.dart';
-import '../models/user_model.dart';
 class ApiProvider {
   final String baseUrl = "http://127.0.0.1:8000/api";
 

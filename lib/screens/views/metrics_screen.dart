@@ -4,7 +4,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../bloc/auth/auth_cubit.dart';
 import '../../bloc/auth/auth_state.dart';
 import '../../bloc/workspace/workspace_cubit.dart';
-import '../../bloc/workspace/workspace_state.dart';
 
 class MetricsScreen extends StatefulWidget {
   final int workspaceId;
