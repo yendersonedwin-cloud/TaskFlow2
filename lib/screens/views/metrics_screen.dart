@@ -4,6 +4,14 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../bloc/auth/auth_cubit.dart';
 import '../../bloc/auth/auth_state.dart';
 import '../../bloc/workspace/workspace_cubit.dart';
+import '../../bloc/workspace/workspace_state.dart';
+
+const _kGreen = Color(0xFF10B981);
+const _kGreenDark = Color(0xFF059669);
+const _kGreenLight = Color(0xFFD1FAE5);
+const _kBg = Color(0xFFF0F4F8);
+const _kText = Color(0xFF111827);
+const _kSubtext = Color(0xFF6B7280);
 
 class MetricsScreen extends StatefulWidget {
   final int workspaceId;
@@ -60,49 +68,48 @@ class _MetricsScreenState extends State<MetricsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Métricas del Workspace'),
-        backgroundColor: Colors.purple,
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator(color: _kGreen));
+    }
+    if (_error != null) {
+      return _buildError();
+    }
+    return RefreshIndicator(
+      onRefresh: _loadMetrics,
+      color: _kGreen,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildGlobalMetrics(),
+            const SizedBox(height: 16),
+            _buildMemberProgress(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildError() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const Icon(Icons.error_outline, size: 48, color: Color(0xFFEF4444)),
+          const SizedBox(height: 12),
+          Text(_error!, style: const TextStyle(fontSize: 13, color: _kSubtext), textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          ElevatedButton(
             onPressed: _loadMetrics,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _kGreen,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: const Text('Reintentar'),
           ),
         ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: _loadMetrics,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.error_outline, size: 64, color: Colors.red),
-                        const SizedBox(height: 16),
-                        Text(_error!),
-                        const SizedBox(height: 16),
-                        ElevatedButton(
-                          onPressed: _loadMetrics,
-                          child: const Text('Reintentar'),
-                        ),
-                      ],
-                    ),
-                  )
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildGlobalMetrics(),
-                        const SizedBox(height: 24),
-                        _buildMemberProgress(),
-                      ],
-                    ),
-                  ),
       ),
     );
   }
@@ -116,22 +123,24 @@ class _MetricsScreenState extends State<MetricsScreen> {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFF3F4F6), width: 1),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text("📊 Estadísticas generales",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const Text(
+            '📊 Estadísticas generales',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _kText),
+          ),
           const SizedBox(height: 16),
           Row(
             children: [
-              _buildStatCard("Total tareas", totalTareas.toString(), Colors.blue),
+              _buildStatCard('Total tareas', totalTareas.toString(), const Color(0xFF3B82F6)),
               const SizedBox(width: 12),
-              _buildStatCard("Tareas completadas", totalCompletadas.toString(), Colors.green),
+              _buildStatCard('Completadas', totalCompletadas.toString(), _kGreen),
               const SizedBox(width: 12),
-              _buildStatCard("Progreso", "$progresoGlobal%", Colors.purple),
+              _buildStatCard('Progreso', '$progresoGlobal%', const Color(0xFF8B5CF6)),
             ],
           ),
         ],
@@ -142,15 +151,23 @@ class _MetricsScreenState extends State<MetricsScreen> {
   Widget _buildStatCard(String label, String value, Color color) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
-          color: color.withOpacity(0.1),
-          borderRadius: BorderRadius.circular(12),
+          color: color.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(14),
         ),
         child: Column(
           children: [
-            Text(value, style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: color)),
-            Text(label, style: TextStyle(fontSize: 12, color: color)),
+            Text(
+              value,
+              style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color, height: 1),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w500),
+              textAlign: TextAlign.center,
+            ),
           ],
         ),
       ),
@@ -164,24 +181,31 @@ class _MetricsScreenState extends State<MetricsScreen> {
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.grey.shade200),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFF3F4F6), width: 1),
         ),
-        child: const Text("No hay tareas asignadas a miembros"),
+        child: const Center(
+          child: Text(
+            'No hay tareas asignadas a miembros',
+            style: TextStyle(fontSize: 14, color: _kSubtext),
+          ),
+        ),
       );
     }
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFF3F4F6), width: 1),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text("👥 Progreso por miembro",
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const Text(
+            '👥 Progreso por miembro',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _kText),
+          ),
           const SizedBox(height: 16),
           ...productividad.map<Widget>((member) => _buildMemberRow(member)).toList(),
         ],
@@ -194,27 +218,56 @@ class _MetricsScreenState extends State<MetricsScreen> {
     final total = member['total'] ?? 0;
     final completadas = member['completadas'] ?? 0;
     final progreso = member['progreso'] ?? 0;
+    
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text(username, style: const TextStyle(fontWeight: FontWeight.w500)),
-              const Spacer(),
-              Text("$completadas / $total", style: const TextStyle(fontSize: 12)),
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: _kGreenLight,
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  child: Text(
+                    username.isNotEmpty ? username[0].toUpperCase() : '?',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _kGreenDark),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  username,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _kText),
+                ),
+              ),
+              Text(
+                '$completadas / $total',
+                style: const TextStyle(fontSize: 12, color: _kSubtext),
+              ),
             ],
           ),
-          const SizedBox(height: 4),
-          LinearProgressIndicator(
-            value: progreso / 100,
-            backgroundColor: Colors.grey.shade200,
-            valueColor: const AlwaysStoppedAnimation(Colors.purple),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: progreso / 100,
+              backgroundColor: const Color(0xFFF3F4F6),
+              valueColor: const AlwaysStoppedAnimation<Color>(_kGreen),
+              minHeight: 6,
+            ),
           ),
-          const SizedBox(height: 2),
-          Text("${progreso.toStringAsFixed(0)}% completado",
-              style: TextStyle(fontSize: 10, color: Colors.grey.shade600)),
+          const SizedBox(height: 4),
+          Text(
+            '${progreso.toStringAsFixed(0)}% completado',
+            style: const TextStyle(fontSize: 11, color: _kSubtext),
+          ),
         ],
       ),
     );
